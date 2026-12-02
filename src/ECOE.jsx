@@ -1127,18 +1127,21 @@ export default function ECOE({ user }) {
     let evaluadas = 0;
     let aprobadas = 0;
     let sumaPorcentajes = 0;
+    let sumaNotas = 0;
 
     estacionesAsignadas.forEach((estacion) => {
       const r = resultadosMap[`${est.dni}__${estacion}`];
       if (r) {
         evaluadas += 1;
         sumaPorcentajes += r.porcentaje;
+        sumaNotas += r.notaEscala;
         if (r.porcentaje >= UMBRAL_APROBACION_ESTACION) aprobadas += 1;
       }
     });
 
     const totalAsignadas = estacionesAsignadas.length;
     const promedio = evaluadas > 0 ? Math.round(sumaPorcentajes / evaluadas) : 0;
+    const promedioNotas = evaluadas > 0 ? (sumaNotas / evaluadas).toFixed(2) : null;
     const minAprobar = Math.ceil(totalAsignadas * PORCENTAJE_MIN_ESTACIONES_APROBADAS);
     const completo = evaluadas === totalAsignadas && totalAsignadas > 0;
 
@@ -1147,7 +1150,7 @@ export default function ECOE({ user }) {
       resultadoFinal = aprobadas >= minAprobar && promedio >= PROMEDIO_MIN_EXAMEN ? 'Aprobado' : 'Desaprobado';
     }
 
-    return { evaluadas, aprobadas, totalAsignadas, promedio, minAprobar, resultadoFinal };
+    return { evaluadas, aprobadas, totalAsignadas, promedio, promedioNotas, minAprobar, resultadoFinal };
   };
 
   const abrirEstudiante = (est, estacionInicial) => {
@@ -1633,6 +1636,7 @@ export default function ECOE({ user }) {
                           {est}
                         </th>
                       ))}
+                      {esAdmin && <th className="p-3 text-center min-w-[85px]">Promedio</th>}
                       <th className="p-3 text-center min-w-[90px]">Resultado</th>
                       <th className="p-3 text-center">Acción</th>
                     </tr>
@@ -1670,6 +1674,22 @@ export default function ECOE({ user }) {
                               </td>
                             );
                           })}
+                          {esAdmin && (
+                            <td className="p-1.5 text-center">
+                              {resumen.evaluadas > 0 ? (
+                                <div className="inline-flex flex-col items-center bg-slate-100 border border-slate-200 px-2 py-1 rounded-lg">
+                                  <span className="text-[11px] font-black text-slate-800">
+                                    Nota: {resumen.promedioNotas}
+                                  </span>
+                                  <span className="text-[9px] font-semibold text-slate-500">
+                                    ({resumen.promedio}%)
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="text-[10px] text-slate-400">—</span>
+                              )}
+                            </td>
+                          )}
                           <td className="p-1 text-center">
                             <span
                               className={`text-[10px] font-bold px-2 py-1 rounded-lg ${
