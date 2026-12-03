@@ -43,6 +43,18 @@ const obtenerNotaEscala = (porcentaje) => {
   return 2;
 };
 
+// Conversión inversa (Nota de escala -> porcentaje representativo) para estaciones escritas
+const PORCENTAJE_POR_NOTA = {
+  2: 0,
+  4: 60,
+  5: 65,
+  6: 70,
+  7: 77,
+  8: 83,
+  9: 90,
+  10: 96
+};
+
 const normalizarTexto = (texto) => {
   if (!texto) return "";
   return texto
@@ -53,8 +65,6 @@ const normalizarTexto = (texto) => {
     .replace(/[\u0300-\u036f]/g, "");
 };
 
-// Orden de los días que vienen de la hoja (Lunes → Domingo; mañana antes que tarde).
-// Soporta valores como "Miercoles", "Viernes mañana", "Sabado tarde", etc.
 const ORDEN_DIAS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
 const ORDEN_TURNOS = ['manana', 'tarde', 'noche'];
 
@@ -78,6 +88,14 @@ const normalizarNota = (valor, maxIndice = 2) => {
   const num = parseFloat(valor);
   if (isNaN(num)) return 0;
   return Math.min(maxIndice, Math.max(0, num));
+};
+
+// Detecta si la estación es de carga directa (sin lista de cotejo o con código NOTA_DIRECTA)
+const esEstacionNotaDirecta = (config) => {
+  if (!config || !config.categorias || config.categorias.length === 0) return true;
+  return config.categorias.some((cat) =>
+    cat.items.some((it) => normalizarTexto(it.codigo) === 'nota_directa')
+  );
 };
 
 // ---------------------------------------------------------------
@@ -133,6 +151,11 @@ const finalizarItem = (it) => {
 };
 
 const puntosDeItem = (item, seleccion) => {
+  if (normalizarTexto(item.codigo) === 'nota_directa') {
+    const val = parseFloat(seleccion);
+    if (isNaN(val)) return 0;
+    return Math.min(item.puntajeMax || 100, Math.max(0, val));
+  }
   if (item.opciones && item.opciones.length > 0) {
     const op = item.opciones[seleccion];
     return op ? op.puntaje : 0;
@@ -166,12 +189,76 @@ function DescripcionItem({ descripcion }) {
   );
 }
 
-const formatearFecha = (iso) => {
-  if (!iso) return 'Sin fecha';
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return 'Sin fecha';
-  return d.toLocaleDateString('es-AR', { day: '2-digit', month: 'short', year: 'numeric' });
-};
+// Bloque reutilizable para estaciones de carga directa (Porcentaje 0-100% o Nota 2-10)
+function FormularioNotaDirecta({ descripcion, valorActual, onChangePorcentaje }) {
+  const valorPorcentaje = parseFloat(valorActual ?? 0) || 0;
+  const notaEquivalente = obtenerNotaEscala(valorPorcentaje);
+
+  return (
+    <div className="bg-white rounded-xl p-4 border border-slate-200 space-y-4">
+      <p className="text-xs font-semibold text-slate-700">
+        {descripcion || 'Calificación directa de evaluación escrita en papel'}
+      </p>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end no-imprimir">
+        <div>
+          <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block mb-1">
+            Porcentaje obtenido (0% a 100%)
+          </label>
+          <input
+            type="number"
+            min="0"
+            max="100"
+            step="1"
+            value={valorActual === 0 ? '' : (valorActual ?? '')}
+            onChange={(e) => {
+              const raw = e.target.value;
+              if (raw === '') {
+                onChangePorcentaje(0);
+                return;
+              }
+              const num = Math.min(100, Math.max(0, parseFloat(raw) || 0));
+              onChangePorcentaje(num);
+            }}
+            placeholder="Ej: 75"
+            className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2.5 text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+          />
+        </div>
+
+        <div>
+          <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block mb-1">
+            O seleccionar Nota directa (escala 2 a 10)
+          </label>
+          <select
+            value={notaEquivalente}
+            onChange={(e) => {
+              const notaSel = parseInt(e.target.value, 10);
+              const pct = PORCENTAJE_POR_NOTA[notaSel] ?? 0;
+              onChangePorcentaje(pct);
+            }}
+            className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2.5 text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+          >
+            <option value={2}>Nota 2 (Desaprobado — 0% a 59%)</option>
+            <option value={4}>Nota 4 (60% a 64%)</option>
+            <option value={5}>Nota 5 (65% a 69%)</option>
+            <option value={6}>Nota 6 (70% a 76%)</option>
+            <option value={7}>Nota 7 (77% a 82%)</option>
+            <option value={8}>Nota 8 (83% a 89%)</option>
+            <option value={9}>Nota 9 (90% a 95%)</option>
+            <option value={10}>Nota 10 (96% a 100%)</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="bg-slate-50 rounded-lg px-3 py-2 border border-slate-200 flex items-center justify-between text-xs">
+        <span className="text-slate-500 font-semibold">Resultado calculado:</span>
+        <span className="font-black text-slate-800">
+          {valorPorcentaje}% → Nota {notaEquivalente} ({valorPorcentaje >= UMBRAL_APROBACION_ESTACION ? 'Aprobado' : 'Desaprobado'})
+        </span>
+      </div>
+    </div>
+  );
+}
 
 const MembretePDF = () => (
   <div className="membrete-impresion">
@@ -626,7 +713,11 @@ function VistaPortafolio({ listaEstudiantes, resultadosMap, calcularResumenEstud
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <TarjetaMetrica etiqueta="Promedio histórico" valor={`${resumen.promedio}%`} />
+            <TarjetaMetrica
+              etiqueta="Promedio histórico"
+              valor={`${resumen.promedio}%`}
+              detalle={resumen.promedioNotas ? `Nota prom: ${resumen.promedioNotas}` : ''}
+            />
             <TarjetaMetrica etiqueta="Estaciones evaluadas" valor={`${resumen.evaluadas}/${resumen.totalAsignadas}`} />
             <TarjetaMetrica etiqueta="Estaciones aprobadas" valor={resumen.aprobadas} detalle={`mínimo ${resumen.minAprobar}`} acento="text-emerald-600" />
             <TarjetaMetrica
@@ -815,8 +906,8 @@ export default function ECOE({ user }) {
       const colorOpcion = matchCodigoOpcion ? detectarColorOpcion(descripcion) : null;
       const esOpcion = !!colorOpcion;
 
-      let estacion = item.Estacion || item.estacion || '';
-      let catNombre = item.Categoria || item.categoria || '';
+      let estacion = (item.Estacion || item.estacion || '').toString().trim();
+      let catNombre = (item.Categoria || item.categoria || '').toString().trim();
       let ordenCategoria = parseFloat(item.Orden_Categoria || item.orden_categoria || 0) || 0;
 
       if (esOpcion) {
@@ -899,13 +990,22 @@ export default function ECOE({ user }) {
     return map;
   }, [estacionesConfigRaw]);
 
+  // Busca la configuración de la estación tolerando mayúsculas/minúsculas o espacios extra
+  const obtenerConfigEstacion = (nombreEstacion) => {
+    if (!nombreEstacion) return null;
+    if (estacionesConfigMap[nombreEstacion]) return estacionesConfigMap[nombreEstacion];
+    const claveNorm = normalizarTexto(nombreEstacion);
+    const matchKey = Object.keys(estacionesConfigMap).find((k) => normalizarTexto(k) === claveNorm);
+    return matchKey ? estacionesConfigMap[matchKey] : null;
+  };
+
   const estudiantesMap = useMemo(() => {
     const map = {};
     asignacionesRaw.forEach((a) => {
-      const dni = (a.DNI_Estudiante || a.dni || '').toString();
-      const alumno = a.Nombre_Estudiante || a.alumno || 'Sin Nombre';
-      const dia = a.Dia || a.dia || '';
-      const estacion = a.Estacion || a.estacion;
+      const dni = (a.DNI_Estudiante || a.dni || '').toString().trim();
+      const alumno = (a.Nombre_Estudiante || a.alumno || 'Sin Nombre').toString().trim();
+      const dia = (a.Dia || a.dia || '').toString().trim();
+      const estacion = (a.Estacion || a.estacion || '').toString().trim();
 
       const cohorte = a.Cohorte || a.cohorte || '...';
       const localidad = a.Localidad || a.localidad || 'Villa María';
@@ -972,7 +1072,7 @@ export default function ECOE({ user }) {
   const listaEstacionesTotales = useMemo(() => {
     const set = new Set();
     asignacionesRaw.forEach((a) => {
-      const estacion = a.Estacion || a.estacion;
+      const estacion = (a.Estacion || a.estacion || '').toString().trim();
       if (estacion) set.add(estacion);
     });
     return Array.from(set).sort();
@@ -981,8 +1081,8 @@ export default function ECOE({ user }) {
   const resultadosMap = useMemo(() => {
     const map = {};
     ecoeDatos.forEach((item) => {
-      const dni = (item.DNI_Estudiante || item.dni || '').toString();
-      const estacion = item.Estacion || item.estacion;
+      const dni = (item.DNI_Estudiante || item.dni || '').toString().trim();
+      const estacion = (item.Estacion || item.estacion || '').toString().trim();
       if (!dni || !estacion) return;
 
       const puntaje = parseFloat(item.Puntaje_Total || item.puntaje || 0) || 0;
@@ -1159,19 +1259,32 @@ export default function ECOE({ user }) {
 
     const estacionesDetalle = {};
     estacionesVisibles.forEach((estacion) => {
-      const config = estacionesConfigMap[estacion];
+      const config = obtenerConfigEstacion(estacion);
       const resultado = resultadosMap[`${est.dni}__${estacion}`];
       const itemsPuntaje = {};
 
-      if (config) {
+      if (config && config.categorias.length > 0) {
         config.categorias.forEach((cat) => {
           cat.items.forEach((item) => {
-            itemsPuntaje[item.codigo] = normalizarNota(
-              resultado?.detalle?.[item.codigo],
-              item.opciones?.length ? item.opciones.length - 1 : 2
-            );
+            if (normalizarTexto(item.codigo) === 'nota_directa') {
+              const guardado = resultado?.detalle?.[item.codigo];
+              itemsPuntaje[item.codigo] = guardado !== undefined
+                ? guardado
+                : (resultado ? resultado.porcentaje : 0);
+            } else {
+              itemsPuntaje[item.codigo] = normalizarNota(
+                resultado?.detalle?.[item.codigo],
+                item.opciones?.length ? item.opciones.length - 1 : 2
+              );
+            }
           });
         });
+      } else {
+        // Respaldo automático para estaciones escritas sin ítems en Estaciones_ConfigECOE
+        const guardado = resultado?.detalle?.NOTA_DIRECTA;
+        itemsPuntaje.NOTA_DIRECTA = guardado !== undefined
+          ? guardado
+          : (resultado ? resultado.porcentaje : 0);
       }
 
       estacionesDetalle[estacion] = {
@@ -1192,14 +1305,21 @@ export default function ECOE({ user }) {
   };
 
   const puntajeEstacion = (estacion, itemsPuntaje) => {
-    const config = estacionesConfigMap[estacion];
-    if (!config) return { puntaje: 0, puntajeMax: 0, porcentaje: 0, notaEscala: 2 };
+    const config = obtenerConfigEstacion(estacion);
+
+    // Si no tiene lista de cotejo, usa el valor directo de NOTA_DIRECTA (0 a 100)
+    if (!config || config.categorias.length === 0) {
+      const val = Math.min(100, Math.max(0, parseFloat(itemsPuntaje?.NOTA_DIRECTA ?? 0) || 0));
+      const puntaje = Math.round(val * 10) / 10;
+      const porcentaje = Math.round(val);
+      return { puntaje, puntajeMax: 100, porcentaje, notaEscala: obtenerNotaEscala(porcentaje) };
+    }
 
     let puntaje = 0;
 
     config.categorias.forEach((cat) => {
       cat.items.forEach((item) => {
-        const seleccion = itemsPuntaje[item.codigo] ?? 0;
+        const seleccion = itemsPuntaje?.[item.codigo] ?? 0;
         puntaje += puntosDeItem(item, seleccion);
       });
     });
@@ -1214,7 +1334,7 @@ export default function ECOE({ user }) {
   const puntajeCategoria = (cat, itemsPuntaje) => {
     let puntajeCat = 0;
     cat.items.forEach((item) => {
-      const seleccion = itemsPuntaje[item.codigo] ?? 0;
+      const seleccion = itemsPuntaje?.[item.codigo] ?? 0;
       puntajeCat += puntosDeItem(item, seleccion);
     });
     return Math.round(puntajeCat * 10) / 10;
@@ -1838,7 +1958,12 @@ export default function ECOE({ user }) {
                   </div>
                   <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
                     <p className="text-[10px] font-bold text-slate-500 uppercase">Promedio</p>
-                    <p className="text-lg font-black text-slate-800">{resumen.promedio}%</p>
+                    <p className="text-lg font-black text-slate-800">
+                      {resumen.promedio}%
+                      {esAdmin && resumen.promedioNotas && (
+                        <span className="text-xs font-semibold text-slate-500 ml-1.5">(Nota: {resumen.promedioNotas})</span>
+                      )}
+                    </p>
                   </div>
                   <div className={`rounded-xl p-3 border ${resumen.resultadoFinal === 'Aprobado' ? 'bg-emerald-50 border-emerald-100' : resumen.resultadoFinal === 'Desaprobado' ? 'bg-rose-50 border-rose-100' : 'bg-slate-50 border-slate-100'}`}>
                     <p className="text-[10px] font-bold text-slate-500 uppercase">Resultado ECOE</p>
@@ -1896,7 +2021,7 @@ export default function ECOE({ user }) {
 
               {estacionSeleccionada && estudianteSeleccionado.estacionesDetalle[estacionSeleccionada] && (() => {
                 const estacion = estacionSeleccionada;
-                const config = estacionesConfigMap[estacion];
+                const config = obtenerConfigEstacion(estacion);
                 const detalle = estudianteSeleccionado.estacionesDetalle[estacion];
                 const calculoVivo = puntajeEstacion(estacion, detalle.itemsPuntaje);
                 const guardadoSel = resultadoGuardado(estudianteSeleccionado.dni, estacion);
@@ -1910,6 +2035,7 @@ export default function ECOE({ user }) {
                     };
                 const aprobada = porcentaje >= UMBRAL_APROBACION_ESTACION;
                 const mostrarPuntaje = esAdmin || !!guardadoSel;
+                const esDirecta = esEstacionNotaDirecta(config);
 
                 return (
                   <div className="border border-slate-200 rounded-xl overflow-hidden">
@@ -1927,7 +2053,7 @@ export default function ECOE({ user }) {
                     </div>
 
                     <div className="p-4 space-y-4">
-                      {config && (
+                      {config && !esDirecta && (
                         <div className="ecoe-estacion-resumen no-imprimir">
                           <div>
                             <span className="ecoe-resumen-label">Lista de cotejo</span>
@@ -1947,10 +2073,18 @@ export default function ECOE({ user }) {
                           )}
                         </div>
                       )}
-                      {!config ? (
-                        <p className="text-xs text-slate-400 italic">
-                          No hay lista de cotejo cargada para "{estacion}" en la hoja Estaciones_ConfigECOE.
-                        </p>
+
+                      {!config || config.categorias.length === 0 ? (
+                        <>
+                          <FormularioNotaDirecta
+                            descripcion="Calificación directa de evaluación escrita en papel"
+                            valorActual={detalle.itemsPuntaje?.NOTA_DIRECTA ?? 0}
+                            onChangePorcentaje={(pct) => setNotaItem(estacion, 'NOTA_DIRECTA', pct)}
+                          />
+                          <div className="hidden modo-impresion text-[11px] font-bold text-slate-700">
+                            Calificación otorgada: {porcentaje}% (Nota: {notaEscala})
+                          </div>
+                        </>
                       ) : (
                         <>
                           {config.categorias.map((cat, catIdx) => {
@@ -1977,7 +2111,24 @@ export default function ECOE({ user }) {
                                 </div>
                                 <div className="space-y-2">
                                   {cat.items.map((item, itemIdx) => {
-                                    const nota = detalle.itemsPuntaje[item.codigo] ?? 0;
+                                    const esItemDirecto = normalizarTexto(item.codigo) === 'nota_directa';
+
+                                    if (esItemDirecto) {
+                                      return (
+                                        <div key={itemIdx}>
+                                          <FormularioNotaDirecta
+                                            descripcion={item.descripcion}
+                                            valorActual={detalle.itemsPuntaje?.[item.codigo] ?? 0}
+                                            onChangePorcentaje={(pct) => setNotaItem(estacion, item.codigo, pct)}
+                                          />
+                                          <div className="hidden modo-impresion text-[11px] font-bold text-slate-700 mt-1">
+                                            Calificación otorgada: {porcentaje}% (Nota: {notaEscala})
+                                          </div>
+                                        </div>
+                                      );
+                                    }
+
+                                    const nota = detalle.itemsPuntaje?.[item.codigo] ?? 0;
                                     const esMulti = !!item.opciones && item.opciones.length > 0;
                                     const opcionActual = esMulti ? item.opciones[nota] : null;
                                     const puntosItem = Math.round(puntosDeItem(item, nota) * 10) / 10;
@@ -2046,22 +2197,22 @@ export default function ECOE({ user }) {
                               </div>
                             );
                           })}
-
-                          <div>
-                            <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block mb-1">Observaciones de la estación</label>
-                            <textarea
-                              rows={3}
-                              placeholder="Comentarios del docente sobre el desempeño en esta estación..."
-                              value={detalle.observaciones}
-                              onChange={(e) => setObservacionEstacion(estacion, e.target.value)}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 resize-none no-imprimir"
-                            />
-                            <div className="hidden modo-impresion text-xs text-slate-700 bg-slate-50 p-2 rounded border border-slate-200">
-                              {detalle.observaciones || 'Sin observaciones registradas.'}
-                            </div>
-                          </div>
                         </>
                       )}
+
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block mb-1">Observaciones de la estación</label>
+                        <textarea
+                          rows={3}
+                          placeholder="Comentarios del docente sobre el desempeño en esta estación..."
+                          value={detalle.observaciones}
+                          onChange={(e) => setObservacionEstacion(estacion, e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 resize-none no-imprimir"
+                        />
+                        <div className="hidden modo-impresion text-xs text-slate-700 bg-slate-50 p-2 rounded border border-slate-200">
+                          {detalle.observaciones || 'Sin observaciones registradas.'}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 );
